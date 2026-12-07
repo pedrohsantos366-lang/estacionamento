@@ -1,69 +1,121 @@
-import Image from "next/image";
+'use client';
 
-export default function Home() {
+import { useEffect, useState } from 'react';
+import mqtt from 'mqtt';
+
+const BROKER = 'wss://iot.coreflux.cloud:443/mqtt';
+const PREFIXO = 'senai_estacionamento';
+const FILTRO = `${PREFIXO}/vaga/+/estado`;
+const LIMITE_MS = 15000; // Extra: sem notícia há mais de 15 s
+
+type Vaga = { estado: string; visto: number };
+type Situacao = 'livre' | 'ocupada' | 'offline';
+
+export default function Painel() {
+  const [vagas, setVagas] = useState<Record<string, Vaga>>({});
+  const [conectado, setConectado] = useState(false);
+  const [agora, setAgora] = useState(Date.now()); // Extra: o relógio do painel
+
+  useEffect(() => {
+    const cliente = mqtt.connect(BROKER, {
+      clientId: 'painel-' + Math.random().toString(16).slice(2, 10),
+    });
+
+    cliente.on('connect', () => {
+      setConectado(true);
+      cliente.subscribe(FILTRO); // um filtro só, com curinga +
+    });
+
+    cliente.on('message', (topico, payload) => {
+      // topico = senai_estacionamento/vaga/<codigo>/estado
+      const codigo = topico.split('/')[2];
+      const estado = payload.toString().trim();
+
+      setVagas((anterior) => ({
+        ...anterior,
+        [codigo]: { estado, visto: Date.now() },
+      }));
+    });
+
+    cliente.on('close', () => setConectado(false));
+
+    return () => {
+      cliente.end(true); // NÃO APAGAR
+    };
+  }, []);
+
+  // Extra: não existe evento para "nada aconteceu", então o painel olha o relógio
+  useEffect(() => {
+    const t = setInterval(() => setAgora(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+
+  const codigos = Object.keys(vagas).sort((a, b) =>
+    a.localeCompare(b, 'pt-BR', { sensitivity: 'base' })
+  );
+
+  const situacao = (v: Vaga): Situacao => {
+    if (v.estado === 'offline' || agora - v.visto > LIMITE_MS) return 'offline';
+    return v.estado === 'ocupada' ? 'ocupada' : 'livre';
+  };
+
+  const situacoes = codigos.map((c) => situacao(vagas[c]));
+  const livres = situacoes.filter((s) => s === 'livre').length;
+  const ocupadas = situacoes.filter((s) => s === 'ocupada').length;
+  const offline = situacoes.filter((s) => s === 'offline').length;
+
+  const icones: Record<Situacao, string> = {
+    livre: '🅿️',
+    ocupada: '🚗',
+    offline: '💤',
+  };
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+    <>
+      <span className="status">
+        <span className={'ponto ' + (conectado ? 'on' : 'off')}></span>
+        {conectado ? 'conectado ao broker' : 'desconectado'}
+      </span>
+
+      <section className="resumo">
+        <div className="stat livre">
+          <div className="rotulo">Vagas livres</div>
+          <div className="numero">{livres}</div>
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
+        <div className="stat ocupada">
+          <div className="rotulo">Ocupadas</div>
+          <div className="numero">{ocupadas}</div>
         </div>
-      </main>
-    </div>
+        <div className="stat offline">
+          <div className="rotulo">Offline</div>
+          <div className="numero">{offline}</div>
+        </div>
+      </section>
+
+      <section className="mapa">
+        {codigos.map((codigo, i) => (
+          <div key={codigo} className={'vaga ' + situacoes[i]}>
+            <div className="icone">{icones[situacoes[i]]}</div>
+            <div className="nome">{codigo}</div>
+            <span className="selo">{situacoes[i]}</span>
+          </div>
+        ))}
+      </section>
+
+      <section className="patio">
+        <h2>Pátio</h2>
+        <div className="asfalto">
+          <div className="pista"></div>
+          <div className="baias">
+            {codigos.map((codigo, i) => (
+              <div key={codigo} className={'baia ' + situacoes[i]}>
+                <span className="letra">P</span>
+                <span className="placa">{codigo}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+    </>
   );
 }
