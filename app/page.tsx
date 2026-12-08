@@ -14,7 +14,7 @@ type Situacao = 'livre' | 'ocupada' | 'offline';
 export default function Painel() {
   const [vagas, setVagas] = useState<Record<string, Vaga>>({});
   const [conectado, setConectado] = useState(false);
-  const [agora, setAgora] = useState(Date.now()); // Extra: o relógio do painel
+  const [agora, setAgora] = useState(0); // Extra: o relógio do painel (preenchido no useEffect)
 
   useEffect(() => {
     const cliente = mqtt.connect(BROKER, {
@@ -46,6 +46,7 @@ export default function Painel() {
 
   // Extra: não existe evento para "nada aconteceu", então o painel olha o relógio
   useEffect(() => {
+    setAgora(Date.now());
     const t = setInterval(() => setAgora(Date.now()), 1000);
     return () => clearInterval(t);
   }, []);
